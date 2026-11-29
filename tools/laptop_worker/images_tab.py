@@ -356,6 +356,8 @@ class ImagesTab:
         self.init_choose.grid(row=0, column=2, sticky="w")
         self.init_use = ttk.Button(init, text="Use selected", command=self.use_selected_init)
         self.init_use.grid(row=0, column=3, sticky="w", padx=(6, 0))
+        self.init_paint = ttk.Button(init, text="Paint…", command=self.paint_mask)
+        self.init_paint.grid(row=0, column=4, sticky="w", padx=(6, 0))
         strength = ttk.Frame(init)
         strength.grid(row=1, column=2, columnspan=2, sticky="w", pady=(4, 0))
         ttk.Label(strength, text="Change: a little").pack(side="left")
@@ -369,6 +371,7 @@ class ImagesTab:
         ttk.Label(strength, textvariable=self.strength_label, width=5, style="Muted.TLabel").pack(side="left", padx=(6, 0))
         self.init_image = None      # PIL image
         self.init_photo = None
+        self.mask = None            # PIL "L" image at the starting image's size: white = change
         self.on_init_toggle()
 
         self.size_var = tk.StringVar(value=SIZES[0])
@@ -451,7 +454,7 @@ class ImagesTab:
 
     def on_init_toggle(self):
         flag = ["!disabled"] if self.init_var.get() else ["disabled"]
-        for w in (self.init_choose, self.init_use, self.strength_scale):
+        for w in (self.init_choose, self.init_use, self.init_paint, self.strength_scale):
             w.state(flag)
 
     def _pil(self):
@@ -467,6 +470,8 @@ class ImagesTab:
         if not Image:
             return
         self.init_image = image.convert("RGB")
+        self.mask = None
+        self.init_paint.configure(text="Paint…")
         thumb = self.init_image.copy()
         thumb.thumbnail((40, 40))
         import io
@@ -501,6 +506,28 @@ class ImagesTab:
             return
         import io
         self.set_init_image(Image.open(io.BytesIO(self.selected.png)), f"gallery image, seed {self.selected.seed}")
+
+    def paint_mask(self):
+        if self.init_image is None:
+            messagebox.showinfo("PrivateLM", "Choose a starting image first.")
+            return
+        import mask_editor
+        mask_editor.MaskEditor(self.root, self.init_image, self.mask, self.on_mask)
+
+    def on_mask(self, mask):
+        import mask_editor
+        self.mask = mask
+        if mask is None:
+            self.init_paint.configure(text="Paint…")
+            self.gen_status.set("No painting: the whole picture changes.")
+            return
+        share = mask_editor.mask_coverage(mask)
+        self.init_paint.configure(text=f"Painted {share * 100:.0f}%")
+        msg = "Only the painted part changes; the rest stays exactly as it is."
+        if self.strength_var.get() < 0.75:
+            self.strength_var.set(0.9)
+            msg += " Change is set to 0.9, since only the painted part is redrawn."
+        self.gen_status.set(msg)
 
     def init_png_b64(self, w: int, h: int) -> Optional[str]:
         """The starting image cropped to the output's shape and resized to it."""
@@ -889,6 +916,17 @@ class ImagesTab:
             init_b64 = self.init_png_b64(w, h)
             if not init_b64:
                 return
+            if self.mask is not None:
+                # Painted changes need the mask, which only this computer's
+                # server takes for now.
+                no_mask = [d for d in devices if d.id != LOCAL_ID]
+                if no_mask:
+                    self.logs.put("Painted changes run on this computer only: " + ", ".join(d.name for d in no_mask))
+                    skipped_devices += no_mask
+                    devices = [d for d in devices if d.id == LOCAL_ID]
+                if not devices:
+                    messagebox.showinfo("PrivateLM", "Painted changes run on this computer: Load model here first.")
+                    return
         loras = self.active_loras()
         if loras:
             no_lora = [d for d in devices if not d.lora]
@@ -911,6 +949,11 @@ class ImagesTab:
         if init_b64:
             params["init_images"] = [init_b64]
             params["denoising_strength"] = round(float(self.strength_var.get()), 2)
+            if self.mask is not None:
+                import mask_editor
+                fitted_mask = mask_editor.fitted(self.mask, (w, h), mask=True)
+                params["mask"] = mask_editor.png_b64(fitted_mask)
+                params["_keep"] = (mask_editor.fitted(self.init_image, (w, h)), fitted_mask)
         if loras:
             # This computer's server names LoRAs by path; phones by SHA-256
             # (device_loop hashes and sends the files they're missing).
@@ -919,7 +962,8 @@ class ImagesTab:
         for job in jobs:
             pending.put(job)
         run = {"pending": pending, "total": len(jobs), "done": 0, "failed": 0, "stop": False,
-               "statuses": {**{d.id: "Can't do this: update the app" for d in skipped_devices},
+               "statuses": {**{d.id: ("Painting runs on the laptop only" if self.mask is not None and self.init_var.get()
+                                      else "Can't do this: update the app") for d in skipped_devices},
                             **{d.id: "Starting…" for d in devices}},
                "active": len(devices), "inflight": 0,
                "started": time.time(), "lock": threading.Lock(), "devices": devices}
@@ -942,7 +986,8 @@ class ImagesTab:
                 run["statuses"][device.id] = text
 
         loras = params.get("_loras") or []
-        params = {k: v for k, v in params.items() if k != "_loras"}
+        keep = params.get("_keep")
+        params = {k: v for k, v in params.items() if k not in ("_loras", "_keep")}
         if loras:
             try:
                 if device.id == LOCAL_ID:
@@ -984,6 +1029,17 @@ class ImagesTab:
                 with urllib.request.urlopen(req, timeout=1800) as r:
                     data = json.load(r)
                 png = base64.b64decode(data["images"][0])
+                if keep:
+                    # Unpainted parts back from the original, pixel for pixel.
+                    import io
+                    import mask_editor
+                    from PIL import Image  # type: ignore
+                    original, mask = keep
+                    made = Image.open(io.BytesIO(png))
+                    if made.size == original.size:
+                        out = io.BytesIO()
+                        mask_editor.keep_unpainted(made, original, mask).save(out, format="PNG")
+                        png = out.getvalue()
                 info = data.get("info")
                 if isinstance(info, str):
                     try:

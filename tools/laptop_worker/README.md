@@ -92,6 +92,19 @@ refine a gallery favorite. Phones need the updated PrivateLM app for this
 (older ones are skipped), and an iPhone's image Backend must be CPU (Settings
 → Image generation), not GPU (Apple NPU).
 
+**Paint what to change (inpainting).** With a starting image, click
+**Paint…** and paint over only what should change, e.g. your clothes for "a
+black tuxedo, white shirt, bow tie". Everything you don't paint, like your
+face, stays exactly as it was: the result is put back together with the
+original's pixels outside the painting, with a soft edge. Paint a little
+past the edges of what you're replacing (collar, cuffs), and describe the
+whole picture in the prompt. With a painted area, Change works best high
+(0.8–1.0, it's set to 0.9 for you). Painting **Undo**, **Clear** and
+**Invert** (paint the face, then Invert, to change everything else) are in
+the editor. Painted changes run on the laptop only for now. Models made
+for inpainting (e.g. an "inpainting" version of your checkpoint) blend the
+edges even better.
+
 **LoRAs.** Click **LoRAs…**, choose the folder where you keep LoRA files
 (`.safetensors`), tick the ones to use and set each one's weight (how
 strongly it applies; 0.6–1.0 is typical, negative values push away from
