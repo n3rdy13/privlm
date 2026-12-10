@@ -105,6 +105,21 @@ the editor. Painted changes run on the laptop only for now. Models made
 for inpainting (e.g. an "inpainting" version of your checkpoint) blend the
 edges even better.
 
+**Keep the same face (Faces…).** Click **Faces…**, then **Download face
+models** once (0.8 GB). Click **Add person…**, type a name ("Me") and pick
+3–5 clear photos of that person: whole face visible, looking roughly at the
+camera, no sunglasses, ideally different days and lighting. From then on
+every new picture, made here or on a phone, gets that face put back on after
+it's made, in about a second. Tick several people for pictures of several
+people: the first ticked person goes on the leftmost of the biggest faces,
+the next on the one to its right (use **Move up** to change the order).
+Untick everyone to turn it off. The face is the eyes, nose, mouth, beard and
+skin; hair comes from the picture, so describe it in the prompt ("short
+brown hair"). It also works with Paint…: faces you left unpainted stay
+exactly as they were, and faces in the painted area get the saved face.
+The face models (InsightFace) are free for non-commercial use only. Only
+add people who have agreed.
+
 **LoRAs.** Click **LoRAs…**, choose the folder where you keep LoRA files
 (`.safetensors`), tick the ones to use and set each one's weight (how
 strongly it applies; 0.6–1.0 is typical, negative values push away from

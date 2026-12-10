@@ -230,6 +230,7 @@ class ImagesTab:
         self.lora_dir = state.get("lora_dir", "")
         self.loras = state.get("loras", {})
         self.update_lora_button()
+        self.update_faces_button()
         if state.get("prompt"):
             self.prompt.insert("1.0", state["prompt"])
         self.on_mode()
@@ -318,16 +319,20 @@ class ImagesTab:
         gen.grid(row=5, column=0, columnspan=3, sticky="ew")
         gen.columnconfigure(1, weight=1)
         tools = ttk.Frame(gen)
-        tools.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 6))
+        tools.grid(row=0, column=0, columnspan=4, sticky="new", pady=(0, 6))
         ttk.Button(tools, text="✨ Prompt helper…", command=self.open_helper).pack(side="left")
         self.lora_btn = ttk.Button(tools, text="LoRAs…", command=self.open_loras)
         self.lora_btn.pack(side="left", padx=(6, 0))
+        self.faces_btn = ttk.Button(tools, text="Faces…", command=self.open_faces)
+        self.faces_btn.pack(side="left", padx=(6, 0))
+        presets = ttk.Frame(gen)
+        presets.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(34, 6))
+        ttk.Label(presets, text="Settings").pack(side="left", padx=(0, 6))
         self.preset_var = tk.StringVar(value="")
-        self.preset_box = ttk.Combobox(tools, textvariable=self.preset_var, values=list(ph.PRESETS),
-                                       state="readonly", width=34)
-        self.preset_box.pack(side="right")
+        self.preset_box = ttk.Combobox(presets, textvariable=self.preset_var, values=list(ph.PRESETS),
+                                       state="readonly", width=40)
+        self.preset_box.pack(side="left", fill="x", expand=True)
         self.preset_box.bind("<<ComboboxSelected>>", lambda _: self.apply_preset())
-        ttk.Label(tools, text="Settings").pack(side="right", padx=(0, 6))
         modes = ttk.Frame(gen)
         modes.grid(row=1, column=0, columnspan=4, sticky="w", pady=(0, 4))
         self.mode_var = tk.StringVar(value=MODE_VARIATIONS)
@@ -555,6 +560,29 @@ class ImagesTab:
 
     def open_loras(self):
         LoraWindow(self)
+
+    # Faces ---------------------------------------------------------------------
+
+    def faces_on(self) -> List[dict]:
+        """People whose faces new pictures get (empty without the face models)."""
+        try:
+            import face_keeper
+            return face_keeper.active_people()
+        except ImportError:
+            return []
+
+    def update_faces_button(self):
+        names = [p["name"] for p in self.faces_on()]
+        text = f"Faces: {', '.join(names)}…" if names else "Faces…"
+        self.faces_btn.configure(text=text if len(text) <= 28 else f"Faces ({len(names)} on)…")
+
+    def open_faces(self):
+        try:
+            import face_keeper
+        except ImportError as e:
+            messagebox.showerror("PrivateLM", f"Keeping faces needs onnxruntime, onnx and numpy:\n\n{e}")
+            return
+        face_keeper.FacesWindow(self.root, self.update_faces_button, self.logs)
 
     # Prompt help -------------------------------------------------------------
 
@@ -958,6 +986,9 @@ class ImagesTab:
             # This computer's server names LoRAs by path; phones by SHA-256
             # (device_loop hashes and sends the files they're missing).
             params["_loras"] = [(Path(self.lora_dir) / rel, rel, w) for rel, w in loras]
+        faces = self.faces_on()
+        if faces:
+            params["_faces"] = faces
         pending: "queue.Queue[Job]" = queue.Queue()
         for job in jobs:
             pending.put(job)
@@ -987,7 +1018,8 @@ class ImagesTab:
 
         loras = params.get("_loras") or []
         keep = params.get("_keep")
-        params = {k: v for k, v in params.items() if k not in ("_loras", "_keep")}
+        faces = params.get("_faces")
+        params = {k: v for k, v in params.items() if k not in ("_loras", "_keep", "_faces")}
         if loras:
             try:
                 if device.id == LOCAL_ID:
@@ -1040,6 +1072,23 @@ class ImagesTab:
                         out = io.BytesIO()
                         mask_editor.keep_unpainted(made, original, mask).save(out, format="PNG")
                         png = out.getvalue()
+                if faces:
+                    # The saved people's faces, on whatever device made it.
+                    try:
+                        import io
+                        import face_keeper
+                        from PIL import Image  # type: ignore
+                        set_status(f"Faces on #{job.index + 1}")
+                        made, n = face_keeper.apply_people(Image.open(io.BytesIO(png)), faces,
+                                                           keep_mask=keep[1] if keep else None)
+                        if n:
+                            out = io.BytesIO()
+                            made.save(out, format="PNG")
+                            png = out.getvalue()
+                        else:
+                            self.logs.put(f"Image #{job.index + 1}: no face found to keep")
+                    except Exception as fe:  # noqa: BLE001 - keep the picture as made
+                        self.logs.put(f"Image #{job.index + 1}: couldn't keep faces: {fe}")
                 info = data.get("info")
                 if isinstance(info, str):
                     try:
